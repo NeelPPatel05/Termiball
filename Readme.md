@@ -58,9 +58,12 @@ Once inside a game:
 | `1` | Home team box score |
 | `2` | Away team box score |
 | `3` | Play-by-play feed |
+| `B` / `Backspace` | Back to all games |
 | `Q` | Quit back to terminal |
 
 Box scores refresh automatically every 15 seconds. Players currently on the court are marked with a `*`.
+
+See [CHANGELOG.md](CHANGELOG.md) for what changed recently.
 
 ---
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """termiball — NBA live tracker in the terminal"""
 
-import curses, subprocess, json, time, threading
+import curses, subprocess, json, threading
 from datetime import datetime
 
 # ── config ────────────────────────────────────────────────────────────────────
@@ -57,7 +57,7 @@ COLS = [
 
 # ── shared live state ─────────────────────────────────────────────────────────
 LOCK = threading.Lock()
-LIVE = {
+DEFAULTS = {
     "home_name":"", "away_name":"", "home_abbr":"", "away_abbr":"",
     "home_score":0,  "away_score":0,  "home_qs":[],   "away_qs":[],
     "home_players":[], "away_players":[], "home_team_stats":{}, "away_team_stats":{},
@@ -65,11 +65,13 @@ LIVE = {
     "status":"Scheduled", "status_type":"scheduled",
     "game_title":"", "game_detail":"", "updated":"Never", "error":None,
 }
+LIVE = dict(DEFAULTS)
 
 # ── curses color pair indices ─────────────────────────────────────────────────
 C_HEADER=1; C_HOME=2; C_AWAY=3; C_WARN=4; C_NORMAL=5; C_DIM=6; C_LIVE=7
 C_LOGO=8; C_ACCENT=9
-HOME_COLOR_IDX=10; AWAY_COLOR_IDX=11
+# keep these above 15 so team colors don't overwrite the terminal's own colors
+HOME_COLOR_IDX=240; AWAY_COLOR_IDX=241
 
 # ── curses helpers ────────────────────────────────────────────────────────────
 def sadd(win, y, x, text, attr=0):
@@ -106,7 +108,7 @@ def _to_curses_rgb(h):
     return (r*1000//255, g*1000//255, b*1000//255)
 
 def set_team_colors(home_hex, home_alt, away_hex, away_alt):
-    if not curses.can_change_color() or curses.COLORS < 16: return
+    if not curses.can_change_color() or curses.COLORS <= AWAY_COLOR_IDX: return
     def pick(p, a): return a if _brightness(p) < 50 and a else p
     for color_idx, pair, hex_, alt in [
         (HOME_COLOR_IDX, C_HOME, home_hex, home_alt),
@@ -119,6 +121,7 @@ def set_team_colors(home_hex, home_alt, away_hex, away_alt):
 
 def init_colors():
     curses.start_color(); curses.use_default_colors()
+    # don't use A_BOLD with C_HEADER, terminals turn bold black into gray
     curses.init_pair(C_HEADER, curses.COLOR_BLACK,   curses.COLOR_WHITE)
     curses.init_pair(C_HOME,   curses.COLOR_CYAN,    -1)
     curses.init_pair(C_AWAY,   curses.COLOR_MAGENTA, -1)
@@ -216,8 +219,8 @@ def fetch_games():
     return games
 
 # ── background poll thread ────────────────────────────────────────────────────
-def poll(event_id):
-    while True:
+def poll(event_id, stop):
+    while not stop.is_set():
         try:
             event = comp = None
             for e in curl_get(ESPN_SCORE_URL).get("events",[]):
@@ -226,12 +229,15 @@ def poll(event_id):
                     break
             if event is None or comp is None:
                 with LOCK:
+                    if stop.is_set(): return
                     LIVE["error"]   = "Game not found in today's schedule."
                     LIVE["updated"] = datetime.now().strftime("%H:%M:%S")
-                time.sleep(REFRESH_SEC); continue
+                stop.wait(REFRESH_SEC); continue
 
             summary = curl_get(ESPN_SUMMARY_URL.format(eid=event_id))
             with LOCK:
+                # user may have gone back while this was loading
+                if stop.is_set(): return
                 LIVE["error"]   = None
                 LIVE["updated"] = datetime.now().strftime("%H:%M:%S")
                 st = event["status"]
@@ -262,9 +268,10 @@ def poll(event_id):
                 LIVE["plays"]           = parse_plays(summary)
         except Exception as e:
             with LOCK:
+                if stop.is_set(): return
                 LIVE["error"]   = str(e)[:80]
                 LIVE["updated"] = datetime.now().strftime("%H:%M:%S")
-        time.sleep(REFRESH_SEC)
+        stop.wait(REFRESH_SEC)
 
 # ── box score table ───────────────────────────────────────────────────────────
 def fmt_row(p, header=False):
@@ -315,9 +322,9 @@ def draw_logo(scr, start_row):
         for i, line in enumerate(BALL_ART):
             sadd(scr, start_row+i, ball_x, line, curses.color_pair(C_ACCENT))
 
-def pick_game(scr):
+def pick_game(scr, last_id=None):
     init_colors()
-    curses.curs_set(0); curses.noecho(); scr.nodelay(False)
+    curses.curs_set(0); curses.noecho(); scr.timeout(-1)
     h, w = scr.getmaxyx()
     scr.clear()
     draw_logo(scr, 2)
@@ -332,14 +339,14 @@ def pick_game(scr):
     if not games:
         _exit_msg(scr, "No NBA games scheduled today."); return None
 
-    sel = 0
+    sel = next((i for i, g in enumerate(games) if g["id"] == last_id), 0)
     while True:
         scr.erase(); h, w = scr.getmaxyx()
         draw_logo(scr, 1)
         logo_end = 1 + len(LOGO_LINES)
         subtitle = "  NBA LIVE TRACKER  ·  Select a Game  "
         hint     = "↑/↓  j/k  navigate    ENTER  select    Q  quit"
-        sadd(scr, logo_end+1, (w-len(subtitle))//2, subtitle, curses.color_pair(C_HEADER)|curses.A_BOLD)
+        sadd(scr, logo_end+1, (w-len(subtitle))//2, subtitle, curses.color_pair(C_HEADER))
         sadd(scr, logo_end+2, (w-len(hint))//2,     hint,     curses.color_pair(C_DIM))
         hl(scr, logo_end+3)
 
@@ -353,7 +360,7 @@ def pick_game(scr):
             matchup = f"{g['away_abbr']}  @  {g['home_abbr']}   {g['away_name']} at {g['home_name']}"
             if i == sel:
                 sadd(scr, row, 2, ">", curses.color_pair(C_ACCENT)|curses.A_BOLD)
-                sadd(scr, row, 4, matchup, curses.color_pair(C_HEADER)|curses.A_BOLD)
+                sadd(scr, row, 4, matchup, curses.color_pair(C_HEADER))
             else:
                 sadd(scr, row, 4, matchup, curses.color_pair(C_NORMAL))
             sadd(scr, row, 4+len(matchup)+3, slbl,
@@ -415,7 +422,7 @@ def draw(scr, tab):
 
     title = s["game_title"].upper() or "NBA LIVE TRACKER"
     sadd(scr, 0, 0, f"  {title}  │  Updated: {s['updated']}  ".ljust(w),
-         curses.color_pair(C_HEADER)|curses.A_BOLD)
+         curses.color_pair(C_HEADER))
 
     row = draw_scoreboard(scr, s, status_str)
     hl(scr, row); row += 1
@@ -449,30 +456,43 @@ def draw(scr, tab):
         sadd(scr, h-2, 2, f"[!] {s['error']}", curses.color_pair(C_WARN))
     else:
         sadd(scr, h-1, 0,
-             f"  1 {s['home_abbr']} Box   2 {s['away_abbr']} Box   3 Play Feed   │  * on court   │  refresh {REFRESH_SEC}s   │  Q quit  ".ljust(w),
+             f"  1 {s['home_abbr']} Box   2 {s['away_abbr']} Box   3 Play Feed   │  * on court   │  refresh {REFRESH_SEC}s   │  B all games   │  Q quit  ".ljust(w),
              curses.color_pair(C_DIM))
     scr.refresh()
 
 # ── entry point ───────────────────────────────────────────────────────────────
-def main(scr):
-    game = pick_game(scr)
-    if game is None: return
+def watch_game(scr, game):
+    """Show one game. Returns True to go back to the list, False to quit."""
     with LOCK:
+        LIVE.clear(); LIVE.update(DEFAULTS)
         for k in ("home_name","away_name","home_abbr","away_abbr"):
             LIVE[k] = game[k]
         LIVE["game_title"] = game["name"]
     set_team_colors(game["home_color"], game["home_alt_color"],
                     game["away_color"], game["away_alt_color"])
-    scr.nodelay(True); scr.timeout(1000)
-    threading.Thread(target=poll, args=(game["id"],), daemon=True).start()
+    scr.timeout(1000)
+    stop = threading.Event()
+    threading.Thread(target=poll, args=(game["id"], stop), daemon=True).start()
     tab = 0
+    try:
+        while True:
+            draw(scr, tab)
+            key = scr.getch()
+            if   key in (ord("q"), ord("Q")): return False
+            elif key in (ord("b"), ord("B"), curses.KEY_BACKSPACE, 8, 127): return True
+            elif key == ord("1"): tab = 0
+            elif key == ord("2"): tab = 1
+            elif key == ord("3"): tab = 2
+    finally:
+        stop.set()
+
+def main(scr):
+    last_id = None
     while True:
-        draw(scr, tab)
-        key = scr.getch()
-        if   key in (ord("q"), ord("Q")): break
-        elif key == ord("1"): tab = 0
-        elif key == ord("2"): tab = 1
-        elif key == ord("3"): tab = 2
+        game = pick_game(scr, last_id)
+        if game is None: return
+        last_id = game["id"]
+        if not watch_game(scr, game): return
 
 if __name__ == "__main__":
     curses.wrapper(main)
