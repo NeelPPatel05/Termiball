@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-23 (Team Colors Update)
+
+### Added
+- **Team colors.** Each team's name, score, team totals and player stats now appear in that team's color on the watch screen. All 30 teams are included.
+- **Readability check.** Dark team colors are brightened until they are easy to read. If two teams have similar colors, the away team switches to a different one.
+
+### Fixed
+- **Scoreboard alignment.** Team names, scores, game status and quarter scores are now centered, and the game time no longer touches the away score.
+- **Gray team colors.** The previous update caused both teams to show up in gray on Windows.
+- **Light terminal themes.** The app now always uses a dark background so white text never lands on white.
+- **Dim text.** Quarter scores, tabs and hints use a lighter gray.
+- **Startup crash.** The app no longer crashes on terminals that only support 8 colors.
+
+### Changed
+- Players on the court are now marked only by the green `*`, since every row uses the team color.
+
 ## 2026-12-23
 
 ### Added

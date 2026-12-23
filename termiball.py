@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """termiball — NBA live tracker in the terminal"""
 
-import curses, subprocess, json, threading
+import colorsys, curses, subprocess, json, threading
 from datetime import datetime
 
 # ── config ────────────────────────────────────────────────────────────────────
@@ -55,6 +55,22 @@ COLS = [
     ("PF","pf",3),("+/-","pm",4),
 ]
 
+# ── team colors (primary, secondary) keyed by ESPN abbreviation ───────────────
+TEAM_COLORS = {
+    "BOS": ("#007A33","#BA9653"), "BKN": ("#000000","#FFFFFF"), "NY":   ("#006BB6","#F58426"),
+    "PHI": ("#006BB6","#ED174C"), "TOR": ("#CE1141","#000000"), "CHI":  ("#CE1141","#000000"),
+    "CLE": ("#860038","#FDBB30"), "DET": ("#C8102E","#1D42BA"), "IND":  ("#002D62","#FDBB30"),
+    "MIL": ("#00471B","#EEE1C6"), "ATL": ("#E03A3E","#C1D32F"), "CHA":  ("#1D1160","#00788C"),
+    "MIA": ("#98002E","#F9A01B"), "ORL": ("#0077C0","#C4CED4"), "WSH":  ("#002B5C","#E31837"),
+    "DEN": ("#0E2240","#FEC524"), "MIN": ("#0C2340","#236192"), "OKC":  ("#007AC1","#EF3B24"),
+    "POR": ("#E03A3E","#000000"), "UTAH":("#002B5C","#00471B"), "GS":   ("#1D428A","#FFC72C"),
+    "LAC": ("#C8102E","#1D428A"), "LAL": ("#552583","#FDB927"), "PHX":  ("#1D1160","#E56020"),
+    "SAC": ("#5A2D81","#63727A"), "DAL": ("#00538C","#002B5E"), "HOU":  ("#CE1141","#000000"),
+    "MEM": ("#5D76A9","#12173F"), "NO":  ("#0C2340","#C8102E"), "SA":   ("#C4CED4","#000000"),
+}
+MIN_CONTRAST = 4.5   # lowest contrast allowed between text and the background
+MIN_TEAM_GAP = 110   # how different the two teams have to look from each other
+
 # ── shared live state ─────────────────────────────────────────────────────────
 LOCK = threading.Lock()
 DEFAULTS = {
@@ -70,8 +86,6 @@ LIVE = dict(DEFAULTS)
 # ── curses color pair indices ─────────────────────────────────────────────────
 C_HEADER=1; C_HOME=2; C_AWAY=3; C_WARN=4; C_NORMAL=5; C_DIM=6; C_LIVE=7
 C_LOGO=8; C_ACCENT=9
-# keep these above 15 so team colors don't overwrite the terminal's own colors
-HOME_COLOR_IDX=240; AWAY_COLOR_IDX=241
 
 # ── curses helpers ────────────────────────────────────────────────────────────
 def sadd(win, y, x, text, attr=0):
@@ -91,46 +105,80 @@ def hl(win, y, char=None):
 
 # ── color setup ───────────────────────────────────────────────────────────────
 def _parse_hex(h):
-    h = h.lstrip("#")
+    h = (h or "").lstrip("#")
     if len(h) != 6: return None
     return int(h[0:2],16), int(h[2:4],16), int(h[4:6],16)
 
-def _brightness(h):
-    rgb = _parse_hex(h)
-    if not rgb: return 0
-    r,g,b = rgb
-    return (r*299 + g*587 + b*114) // 1000
+def _luminance(rgb):
+    r,g,b = (c/12.92 if c <= 0.03928 else ((c+0.055)/1.055)**2.4 for c in (v/255 for v in rgb))
+    return 0.2126*r + 0.7152*g + 0.0722*b
 
-def _to_curses_rgb(h):
-    rgb = _parse_hex(h)
-    if not rgb: return None
-    r,g,b = rgb
-    return (r*1000//255, g*1000//255, b*1000//255)
+def _contrast(rgb):
+    # against #0C0C0C, the background Windows Terminal uses
+    return (_luminance(rgb)+0.05) / (_luminance((12,12,12))+0.05)
 
-def set_team_colors(home_hex, home_alt, away_hex, away_alt):
-    if not curses.can_change_color() or curses.COLORS <= AWAY_COLOR_IDX: return
-    def pick(p, a): return a if _brightness(p) < 50 and a else p
-    for color_idx, pair, hex_, alt in [
-        (HOME_COLOR_IDX, C_HOME, home_hex, home_alt),
-        (AWAY_COLOR_IDX, C_AWAY, away_hex, away_alt),
-    ]:
-        rgb = _to_curses_rgb(pick(hex_, alt)) if hex_ else None
-        if rgb:
-            curses.init_color(color_idx, *rgb)
-            curses.init_pair(pair, color_idx, -1)
+def _readable(rgb):
+    """Brighten a color a little at a time until it's easy to read on black."""
+    h, l, s = colorsys.rgb_to_hls(*(c/255 for c in rgb))
+    while _contrast(rgb) < MIN_CONTRAST and l < 1:
+        l   = min(1, l + 0.01)
+        rgb = tuple(round(c*255) for c in colorsys.hls_to_rgb(h, l, s))
+    return rgb
+
+def _color_gap(a, b):
+    # weighted distance, closer to how different two colors look
+    rm = (a[0]+b[0]) / 2
+    dr, dg, db = (x-y for x,y in zip(a,b))
+    return ((2+rm/256)*dr*dr + 4*dg*dg + (2+(255-rm)/256)*db*db) ** 0.5
+
+def _team_options(abbr, espn_hex, espn_alt):
+    """Readable colors for a team, best one first."""
+    main, alt = (_parse_hex(c) for c in TEAM_COLORS.get(abbr, (espn_hex, espn_alt)))
+    opts = [c for c in (main, alt) if c]
+    # primary is too dark to recognize once brightened, so lead with the secondary
+    if main and alt and _contrast(main) < 1.8 <= _contrast(alt):
+        opts.reverse()
+    # near black has no real color left to brighten
+    return [_readable(c) for c in opts if max(c) > 40] + [(255,255,255)]
+
+def pick_team_colors(home, away):
+    """Each arg is (abbr, espn color, espn alt color). Never returns two colors that look alike."""
+    home_rgb  = _team_options(*home)[0]
+    away_opts = _team_options(*away) + [(255,199,44)]
+    away_rgb  = next((c for c in away_opts if _color_gap(c, home_rgb) >= MIN_TEAM_GAP), away_opts[0])
+    return home_rgb, away_rgb
+
+def _nearest_256(rgb):
+    """Closest color in the standard 256 color palette."""
+    steps = (0,95,135,175,215,255)
+    cube  = [(16+36*r+6*g+b, (steps[r],steps[g],steps[b])) for r in range(6) for g in range(6) for b in range(6)]
+    grays = [(232+i, (8+10*i,)*3) for i in range(24)]
+    return min(cube+grays, key=lambda c: _color_gap(c[1], rgb))[0]
+
+def set_team_colors(home, away):
+    if curses.COLORS < 256: return
+    for pair, rgb in zip((C_HOME, C_AWAY), pick_team_colors(home, away)):
+        idx = _nearest_256(rgb)
+        # exact color where the terminal allows it, closest match where it doesn't
+        if curses.can_change_color():
+            try: curses.init_color(idx, *(c*1000//255 for c in rgb))
+            except curses.error: pass
+        curses.init_pair(pair, idx, curses.COLOR_BLACK)
 
 def init_colors():
-    curses.start_color(); curses.use_default_colors()
-    # don't use A_BOLD with C_HEADER, terminals turn bold black into gray
+    curses.start_color()
+    bg  = curses.COLOR_BLACK
+    dim = 248 if curses.COLORS >= 256 else curses.COLOR_WHITE
+    # don't use A_BOLD with C_HEADER, C_HOME or C_AWAY, some terminals swap the color when it's bold
     curses.init_pair(C_HEADER, curses.COLOR_BLACK,   curses.COLOR_WHITE)
-    curses.init_pair(C_HOME,   curses.COLOR_CYAN,    -1)
-    curses.init_pair(C_AWAY,   curses.COLOR_MAGENTA, -1)
-    curses.init_pair(C_WARN,   curses.COLOR_RED,     -1)
-    curses.init_pair(C_NORMAL, curses.COLOR_WHITE,   -1)
-    curses.init_pair(C_DIM,    8,                    -1)
-    curses.init_pair(C_LIVE,   curses.COLOR_GREEN,   -1)
-    curses.init_pair(C_LOGO,   curses.COLOR_YELLOW,  -1)
-    curses.init_pair(C_ACCENT, curses.COLOR_YELLOW,  -1)
+    curses.init_pair(C_HOME,   curses.COLOR_CYAN,    bg)
+    curses.init_pair(C_AWAY,   curses.COLOR_MAGENTA, bg)
+    curses.init_pair(C_WARN,   curses.COLOR_RED,     bg)
+    curses.init_pair(C_NORMAL, curses.COLOR_WHITE,   bg)
+    curses.init_pair(C_DIM,    dim,                  bg)
+    curses.init_pair(C_LIVE,   curses.COLOR_GREEN,   bg)
+    curses.init_pair(C_LOGO,   curses.COLOR_YELLOW,  bg)
+    curses.init_pair(C_ACCENT, curses.COLOR_YELLOW,  bg)
 
 # ── pixel font renderer ───────────────────────────────────────────────────────
 def pixel_number(num_str):
@@ -288,7 +336,7 @@ def draw_box(scr, players, color, abbr, score, ts, row):
          "totalRebounds","assists","turnovers","pointsInPaint"])
     sadd(scr, row, 2,
          f"{abbr}  {score} PTS  │  FG%:{fg}  3P%:{tp}  FT%:{ft}  REB:{reb}  AST:{ast}  TO:{to_}  Paint:{pip}",
-         curses.color_pair(color)|curses.A_BOLD)
+         curses.color_pair(color))
     row += 1; hl(scr, row); row += 1
     sadd(scr, row, 5, fmt_row(None, header=True), curses.color_pair(C_DIM)|curses.A_BOLD)
     row += 1; hl(scr, row); row += 1
@@ -300,9 +348,7 @@ def draw_box(scr, players, color, abbr, score, ts, row):
             row += 1; bench_shown = True
         if p["on_court"]:
             sadd(scr, row, 2, "*", curses.color_pair(C_LIVE)|curses.A_BOLD)
-            sadd(scr, row, 5, fmt_row(p), curses.color_pair(C_NORMAL)|curses.A_BOLD)
-        else:
-            sadd(scr, row, 5, fmt_row(p), curses.color_pair(C_DIM))
+        sadd(scr, row, 5, fmt_row(p), curses.color_pair(color))
         row += 1
 
 # ── splash / game picker ──────────────────────────────────────────────────────
@@ -324,6 +370,8 @@ def draw_logo(scr, start_row):
 
 def pick_game(scr, last_id=None):
     init_colors()
+    # always a dark background, so light themes don't end up with white on white
+    scr.bkgd(" ", curses.color_pair(C_NORMAL))
     curses.curs_set(0); curses.noecho(); scr.timeout(-1)
     h, w = scr.getmaxyx()
     scr.clear()
@@ -381,28 +429,28 @@ def draw_scoreboard(scr, s, status_str):
 
     home_name = s["home_name"].upper()
     away_name = s["away_name"].upper()
-    hw = len(str(s["home_score"])) * 4
-    home_x = max(2, mid - 10 - hw)
-    away_x = mid + 10
-    home_name_x = max(0, home_x + (hw - len(home_name)) // 2)
-    away_name_x = max(0, away_x + (len(str(s["away_score"]))*4 - len(away_name)) // 2)
-    sadd(scr, row, home_name_x, home_name, curses.color_pair(C_HOME)|curses.A_BOLD)
-    sadd(scr, row, away_name_x, away_name, curses.color_pair(C_AWAY)|curses.A_BOLD)
-    row += 1
+    home_rows = [r[:-1] for r in pixel_number(str(s["home_score"]))]
+    away_rows = [r[:-1] for r in pixel_number(str(s["away_score"]))]
 
-    for i, (hr, ar) in enumerate(zip(pixel_number(str(s["home_score"])),
-                                     pixel_number(str(s["away_score"])))):
-        sadd(scr, row+i, home_x, hr, curses.color_pair(C_HOME)|curses.A_BOLD)
-        sadd(scr, row+i, away_x, ar, curses.color_pair(C_AWAY)|curses.A_BOLD)
-    sadd(scr, row+1, mid-len(status_str)//2, status_str, curses.color_pair(C_ACCENT)|curses.A_BOLD)
-    row += 6
+    # both sides sit the same distance from the middle, with room for the status
+    side   = max(len(home_name), len(away_name), len(home_rows[0]), len(away_rows[0]))
+    offset = (len(status_str)+1)//2 + 3 + side//2
+    def centered(y, cx, text, attr): sadd(scr, y, max(0, cx - len(text)//2), text, attr)
+
+    for cx, name, rows, pair in ((mid-offset, home_name, home_rows, C_HOME),
+                                 (mid+offset, away_name, away_rows, C_AWAY)):
+        centered(row, cx, name, curses.color_pair(pair))
+        for i, line in enumerate(rows):
+            centered(row+2+i, cx, line, curses.color_pair(pair))
+    centered(row+4, mid, status_str, curses.color_pair(C_ACCENT)|curses.A_BOLD)
+    row += 8
 
     hqs, aqs = s["home_qs"], s["away_qs"]
     num_q    = max(len(hqs), len(aqs), 4)
     def qlabel(i): return f"OT{i-3}" if i >= 4 else f"Q{i+1}"
     parts  = [f"{qlabel(i)}: {hqs[i] if i<len(hqs) else '-'}-{aqs[i] if i<len(aqs) else '-'}" for i in range(num_q)]
     q_line = "   ".join(parts)
-    sadd(scr, row, (w-len(q_line))//2, q_line, curses.color_pair(C_DIM))
+    centered(row, mid, q_line, curses.color_pair(C_DIM))
     return row + 2
 
 # ── main draw loop ────────────────────────────────────────────────────────────
@@ -468,8 +516,8 @@ def watch_game(scr, game):
         for k in ("home_name","away_name","home_abbr","away_abbr"):
             LIVE[k] = game[k]
         LIVE["game_title"] = game["name"]
-    set_team_colors(game["home_color"], game["home_alt_color"],
-                    game["away_color"], game["away_alt_color"])
+    set_team_colors((game["home_abbr"], game["home_color"], game["home_alt_color"]),
+                    (game["away_abbr"], game["away_color"], game["away_alt_color"]))
     scr.timeout(1000)
     stop = threading.Event()
     threading.Thread(target=poll, args=(game["id"], stop), daemon=True).start()
