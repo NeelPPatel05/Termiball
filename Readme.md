@@ -1,78 +1,67 @@
 # Termiball
- - Name subject to Change, Please give me any good name recs please ;_;
 
-A terminal-based NBA live tracker that shows real-time box scores and play-by-play feeds, powered by ESPN's public API.
-Initially designed to create a very low and cost-distraction free way of keeping track of a game while seeing stats for each player and team. Running it in the terminal also comes with the added benefit of easy customizability. In other words, if anyone knows a little python they change it to their liking.
+Follow live NBA games from your terminal, with scores, box scores and play-by-play.
 
----
+![Termiball showing the game list, then the box scores for a Pistons at Thunder game](docs/demo.gif)
 
-## Requirements
+I built this as a low-distraction way to keep up with a game while still seeing every player's stats. It's one Python file, so it's easy to change to your liking.
 
-- Python 3.7 or higher
-- An internet connection
-- `curl` installed on your system (standard on macOS and Linux; available on Windows 10+)
+## Features
 
----
+- Every NBA game on today's schedule, with live and final scores
+- Box scores for both teams, with a `*` next to players on the court
+- A play-by-play feed, newest first
+- Team colors for all 30 teams, adjusted so they stay readable on a dark background
+- Refreshes on its own every 15 seconds
 
-## Installation
+## Install
 
-### 1. Clone or download the script
+You need Python 3.7 or newer.
 
-Save `termiball.py` somewhere on your machine.
-
-### 2. Install dependencies
-
-**macOS / Linux** — no extra packages needed. Just run it.
-
-**Windows only** — install `windows-curses` first:
+**macOS or Linux**
 
 ```
-pip install windows-curses
+curl -fsSL https://raw.githubusercontent.com/NeelPPatel05/Termiball/main/install.sh | bash
 ```
 
----
-
-## Running the tracker
+**Windows** (in PowerShell)
 
 ```
+irm https://raw.githubusercontent.com/NeelPPatel05/Termiball/main/install.ps1 | iex
+```
+
+Then restart your terminal and run `termiball`.
+
+**Or run it without installing**
+
+```
+git clone https://github.com/NeelPPatel05/Termiball
+cd Termiball
 python termiball.py
 ```
 
----
+On Windows, run `pip install windows-curses` first.
 
-## How to use it
+## Controls
 
-When you launch the script, you'll see a list of today's NBA games. Use the keyboard to navigate:
+| Key | In the game list | In a game |
+|---|---|---|
+| `↑` `↓` or `K` `J` | Move | |
+| `Enter` | Open a game | |
+| `1` `2` | | Home and away box scores |
+| `3` | | Play-by-play |
+| `B` or `Backspace` | | Back to all games |
+| `Q` | Quit | Quit |
 
-| Key | Action |
-|-----|--------|
-| `↑` / `K` | Move up |
-| `↓` / `J` | Move down |
-| `Enter` | Select a game |
-| `Q` | Quit |
+## How it works
 
-Once inside a game:
+The interface is built with `curses`, and the data comes from ESPN's public API. Each game you open gets its own background thread that fetches updates, so the screen stays responsive. The thread stops when you go back, so an old game can't overwrite the one you're watching.
 
-| Key | Action |
-|-----|--------|
-| `1` | Home team box score |
-| `2` | Away team box score |
-| `3` | Play-by-play feed |
-| `B` / `Backspace` | Back to all games |
-| `Q` | Quit back to terminal |
-
-Box scores refresh automatically every 15 seconds. Players currently on the court are marked with a `*`.
-
-See [CHANGELOG.md](CHANGELOG.md) for what changed recently.
-
----
+See the [changelog](CHANGELOG.md) for recent changes.
 
 ## Troubleshooting
 
-**"No NBA games scheduled today"** — There are no games today, or the ESPN API isn't responding. Try again later.
-
-**Colors look wrong or crash on startup** — Your terminal may not support 256 colors. Try switching to a modern terminal like Windows Terminal, iTerm2, or any xterm-256color terminal.
-
-**`curl` not found** — Install curl or check that it's on your PATH. On Windows, it comes bundled with Windows 10 (1803+) — open a new terminal and try again.
-
-**`ModuleNotFoundError: No module named '_curses'` (Windows)** — Run `pip install windows-curses` and try again.
+- **"No NBA games scheduled today":** there are no games, or ESPN's API isn't responding. Try again later.
+- **Colors look wrong:** use a terminal with 256 colors, like Windows Terminal or iTerm2.
+- **`No module named '_curses'` on Windows:** run `pip install windows-curses`.
+- **`curl` not found:** install it. It already comes with macOS and Windows 10 or newer.

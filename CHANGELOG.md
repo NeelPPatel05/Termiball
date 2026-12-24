@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-23 (Install and Score Fixes)
+
+### Fixed
+- **Mac and Linux installer.** A typo made `install.sh` stop before installing anything.
+- **Scores in the game list.** Live and final games now show their scores. Before, they only showed the game clock.
+- **Live status.** The scoreboard now says `LIVE` with the quarter and clock during a game.
+
+### Added
+- Demo GIF in the README.
+
 ## 2026-12-23 (Team Colors Update)
 
 ### Added
