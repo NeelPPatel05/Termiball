@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # ──────────────────────────────────────────────────────────────────────────────
 #  Termiball — install script (macOS / Linux)
-#  Usage: curl -fsSL https://raw.githubusercontent.com/you/termiball/main/install.sh | bash
+#  Usage: curl -fsSL https://raw.githubusercontent.com/NeelPPatel05/Termiball/main/install.sh | bash
 # ──────────────────────────────────────────────────────────────────────────────
 set -e
 
-$REPO_URL = "https://raw.githubusercontent.com/NeelPPatel05/Termiball/main/termiball.py"INSTALL_DIR="$HOME/.local/bin"
+REPO_URL="https://raw.githubusercontent.com/NeelPPatel05/Termiball/main/termiball.py"
+INSTALL_DIR="$HOME/.local/bin"
 SCRIPT_NAME="termiball"
 TARGET="$INSTALL_DIR/$SCRIPT_NAME"
 
@@ -79,5 +80,5 @@ echo ""
 echo -e "${GREEN}${BOLD}Installation complete!${RESET}"
 echo ""
 echo -e "  Run it with:  ${BOLD}termiball${RESET}"
-echo -e "  Update:       ${BOLD}curl -fsSL <url> | bash${RESET} (same command)"
+echo -e "  Update:       run the same install command again"
 echo ""

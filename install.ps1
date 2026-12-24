@@ -1,4 +1,4 @@
-﻿# Termiball - Windows installer
+# Termiball - Windows installer
 $ErrorActionPreference = "Stop"
 $REPO_URL    = "https://raw.githubusercontent.com/NeelPPatel05/Termiball/main/termiball.py"
 $INSTALL_DIR = "$env:LOCALAPPDATA\Programs\termiball"

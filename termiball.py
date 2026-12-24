@@ -261,7 +261,7 @@ def fetch_games():
             "home_alt_color": home["team"].get("alternateColor",""),
             "away_color":     away["team"].get("color",""),
             "away_alt_color": away["team"].get("alternateColor",""),
-            "status_type":    st["type"]["name"],
+            "status_type":    st["type"]["state"],
             "detail":         st["type"].get("shortDetail", st["type"]["description"]),
         })
     return games
@@ -289,7 +289,7 @@ def poll(event_id, stop):
                 LIVE["error"]   = None
                 LIVE["updated"] = datetime.now().strftime("%H:%M:%S")
                 st = event["status"]
-                LIVE["status_type"] = st["type"]["name"]
+                LIVE["status_type"] = st["type"]["state"]
                 LIVE["status"]      = st["type"]["description"]
                 LIVE["period"]      = st.get("period",0)
                 LIVE["clock"]       = st.get("displayClock","--:--")
@@ -463,9 +463,9 @@ def draw(scr, tab):
         hts   = dict(s["home_team_stats"]); ats = dict(s["away_team_stats"])
 
     stype, period = s["status_type"], s["period"]
-    if   "in"   in stype:                                   status_str = f"LIVE  {'Q'+str(period) if period<=4 else 'OT'+str(period-4)}  {s['clock']}"
+    if   "half" in s["status"].lower():                     status_str = "HALFTIME"
+    elif "in"   in stype:                                   status_str = f"LIVE  {'Q'+str(period) if period<=4 else 'OT'+str(period-4)}  {s['clock']}"
     elif "post" in stype or "final" in s["status"].lower(): status_str = "FINAL"
-    elif "half" in s["status"].lower():                     status_str = "HALFTIME"
     else:                                                    status_str = s["game_detail"] or s["status"].upper()
 
     title = s["game_title"].upper() or "NBA LIVE TRACKER"
